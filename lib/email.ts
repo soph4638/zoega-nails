@@ -213,3 +213,116 @@ export async function sendOwnerTimeRequestEmail(request: TimeRequestEmailInput):
     console.error("Kunne ikke sende mail om ny tidsanmodning:", error);
   }
 }
+
+// -----------------------------------------------------------------------
+// Mails fra kalender-synken (lib/calendar-sync.ts). Sendes kun til dig.
+// -----------------------------------------------------------------------
+type CalendarBlockMailInfo = {
+  calendar: string;
+  title: string;
+  date: string;
+  startTime: string;
+  endTime: string;
+};
+
+type BookingMailInfo = { customerName: string; serviceName: string; startTime: string; endTime: string };
+
+function formatDanishDate(date: string): string {
+  const [y, m, d] = date.split("-").map(Number);
+  return new Intl.DateTimeFormat("da-DK", {
+    weekday: "long",
+    day: "numeric",
+    month: "long",
+    timeZone: "UTC",
+  }).format(new Date(Date.UTC(y, m - 1, d)));
+}
+
+function blockTimeText(block: CalendarBlockMailInfo): string {
+  if (block.startTime === "00:00" && block.endTime === "24:00") return "hele dagen";
+  return `kl. ${block.startTime}–${block.endTime === "24:00" ? "midnat" : block.endTime}`;
+}
+
+function blockCardHtml(block: CalendarBlockMailInfo): string {
+  return `
+    <div style="background:#ffffff;border:1px solid #e7ddd3;border-radius:12px;padding:16px;margin:16px 0;">
+      <p style="margin:0;font-size:16px;color:#3a2e2e;"><strong>${escapeHtml(block.title)}</strong></p>
+      <p style="margin:4px 0 0;font-size:15px;color:#6b6b6b;">${formatDanishDate(block.date)}, ${blockTimeText(block)}</p>
+      <p style="margin:4px 0 0;font-size:13px;color:#6b6b6b;">Kalender: ${escapeHtml(block.calendar)}</p>
+    </div>
+  `;
+}
+
+function bookingWarningHtml(bookings: BookingMailInfo[]): string {
+  if (bookings.length === 0) return "";
+  const list = bookings
+    .map((b) => `${escapeHtml(b.customerName)} – ${escapeHtml(b.serviceName)}, kl. ${b.startTime}–${b.endTime}`)
+    .join("<br/>");
+  return `
+    <div style="background:#fff3f0;border:1px solid #e8a798;border-radius:12px;padding:16px;margin:16px 0;">
+      <p style="margin:0;font-size:15px;color:#8a2c1b;"><strong>⚠️ OBS: Du har allerede en kunde booket i det tidsrum:</strong></p>
+      <p style="margin:8px 0 0;font-size:15px;color:#3a2e2e;">${list}</p>
+      <p style="margin:8px 0 0;font-size:14px;color:#3a2e2e;">Bookingen er ikke aflyst - kontakt kunden, hvis tiden skal flyttes.</p>
+    </div>
+  `;
+}
+
+async function sendOwnerMail(subject: string, title: string, bodyHtml: string): Promise<void> {
+  if (!resend) {
+    console.error("RESEND_API_KEY mangler - kalender-mail blev ikke sendt.");
+    return;
+  }
+  try {
+    await resend.emails.send({
+      from: `${EMAIL_CONFIG.fromName} <${EMAIL_CONFIG.fromEmail}>`,
+      to: EMAIL_CONFIG.ownerEmail,
+      subject,
+      html: wrapEmailHtml(title, bodyHtml),
+    });
+  } catch (error) {
+    console.error("Kunne ikke sende kalender-mail:", error);
+  }
+}
+
+// En plan fra "Sophie arbejde" eller en "S:"-plan har lukket en tid.
+export async function sendCalendarBlockClosedEmail(
+  block: CalendarBlockMailInfo,
+  bookings: BookingMailInfo[]
+): Promise<void> {
+  const subject = `${bookings.length > 0 ? "⚠️ " : ""}Tid lukket: ${formatDanishDate(block.date)} – ${block.title}`;
+  const bodyHtml = `
+    <p style="font-size:16px;color:#3a2e2e;">Der er kommet en plan i din kalender, så kunder kan ikke længere booke i dette tidsrum:</p>
+    ${blockCardHtml(block)}
+    ${bookingWarningHtml(bookings)}
+    <p style="font-size:14px;color:#6b6b6b;">Sletter du planen i kalenderen igen, åbner tiden automatisk, og du får besked.</p>
+  `;
+  await sendOwnerMail(subject, "Tid lukket 🔒", bodyHtml);
+}
+
+// En "Familie"-plan uden bogstav (fx "Juleaften") - du bestemmer selv.
+export async function sendCalendarBlockQuestionEmail(
+  block: CalendarBlockMailInfo,
+  bookings: BookingMailInfo[],
+  closeUrl: string
+): Promise<void> {
+  const subject = `Skal tiden lukkes? ${formatDanishDate(block.date)} – ${block.title}`;
+  const bodyHtml = `
+    <p style="font-size:16px;color:#3a2e2e;">Der ligger en familieplan oven i dine ledige tider. Tiden er <strong>stadig åben</strong> for kunder, indtil du lukker den:</p>
+    ${blockCardHtml(block)}
+    ${bookingWarningHtml(bookings)}
+    <p style="margin-top:24px;">
+      <a href="${closeUrl}" style="display:inline-block;background:#171717;color:#ffffff;text-decoration:none;padding:12px 24px;border-radius:999px;font-family:Arial,sans-serif;font-size:15px;">Luk tiden</a>
+    </p>
+    <p style="font-size:14px;color:#6b6b6b;">Gælder planen ikke dig, skal du ikke gøre noget.</p>
+  `;
+  await sendOwnerMail(subject, "Skal tiden lukkes? 🗓️", bodyHtml);
+}
+
+// En plan, der havde lukket en tid, er slettet/flyttet i kalenderen.
+export async function sendCalendarBlockReopenedEmail(block: CalendarBlockMailInfo): Promise<void> {
+  const subject = `Tid åben igen: ${formatDanishDate(block.date)} – ${block.title}`;
+  const bodyHtml = `
+    <p style="font-size:16px;color:#3a2e2e;">Planen er væk fra din kalender, så tiden kan bookes igen:</p>
+    ${blockCardHtml(block)}
+  `;
+  await sendOwnerMail(subject, "Tid åben igen ✨", bodyHtml);
+}

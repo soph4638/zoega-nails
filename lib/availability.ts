@@ -52,6 +52,19 @@ export function addDaysToDateString(date: string, days: number): string {
   return `${yyyy}-${mm}-${dd}`;
 }
 
+// Tider der er lukket pga. planer i din kalender (se lib/calendar-sync.ts).
+// "luk"-planer lukker altid; "spoerg"-planer kun hvis du har trykket "Luk tiden".
+async function getCalendarBlocks(fromDate: string, toDate: string) {
+  return prisma.calendarBlock.findMany({
+    where: {
+      status: "aktiv",
+      date: { gte: fromDate, lte: toDate },
+      OR: [{ kind: "luk" }, { closedByOwner: true }],
+    },
+    select: { date: true, startTime: true, endTime: true },
+  });
+}
+
 // Hvor mange minutter der er mellem hver mulige starttid, kunder kan vælge.
 const SLOT_STEP_MINUTES = 30;
 
@@ -86,9 +99,10 @@ export async function getOpenSlots(
   date: string,
   durationMinutes: number
 ): Promise<string[]> {
-  const [windows, bookings] = await Promise.all([
+  const [windows, bookings, calendarBlocks] = await Promise.all([
     prisma.availabilityWindow.findMany({ where: { date } }),
     prisma.booking.findMany({ where: { date } }),
+    getCalendarBlocks(date, date),
   ]);
 
   const { date: nowDate, time: nowTime } = getNowInCopenhagen();
@@ -112,7 +126,8 @@ export async function getOpenSlots(
     }
   }
 
-  const bookedRanges = bookings.map((booking) => ({
+  // Bookinger og planer fra din kalender lukker begge tiden.
+  const bookedRanges = [...bookings, ...calendarBlocks].map((booking) => ({
     start: timeToMinutes(booking.startTime),
     end: timeToMinutes(booking.endTime),
   }));
@@ -158,14 +173,17 @@ export async function getAvailableDatesInRange(
   toDate: string,
   durationMinutes: number
 ): Promise<string[]> {
-  const [windows, bookings] = await Promise.all([
+  const [windows, realBookings, calendarBlocks] = await Promise.all([
     prisma.availabilityWindow.findMany({
       where: { date: { gte: fromDate, lte: toDate } },
     }),
     prisma.booking.findMany({
       where: { date: { gte: fromDate, lte: toDate } },
     }),
+    getCalendarBlocks(fromDate, toDate),
   ]);
+  // Bookinger og planer fra din kalender lukker begge tiden.
+  const bookings = [...realBookings, ...calendarBlocks];
 
   const { date: nowDate, time: nowTime } = getNowInCopenhagen();
   const cutoffDate = addDaysToDateString(nowDate, 1);

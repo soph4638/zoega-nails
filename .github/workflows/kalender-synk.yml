@@ -1,0 +1,23 @@
+# Tjekker din kalender hvert 15. minut (gratis via GitHub Actions), fordi
+# Vercels gratis plan kun kan køre automatiske job en gang i døgnet.
+# Kræver at CRON_SECRET er lagt ind under GitHub -> Settings -> Secrets and
+# variables -> Actions, med samme værdi som i Vercel.
+name: Kalender-synk
+
+on:
+  schedule:
+    - cron: "*/15 * * * *"
+  workflow_dispatch: {}
+
+jobs:
+  synk:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Tjek kalenderen
+        env:
+          CRON_SECRET: ${{ secrets.CRON_SECRET }}
+        run: |
+          curl --fail-with-body --silent --show-error --max-time 60 \
+            -H "Authorization: Bearer $CRON_SECRET" \
+            https://zoega-nails.vercel.app/api/cron/calendar-sync

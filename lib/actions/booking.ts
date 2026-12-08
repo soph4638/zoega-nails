@@ -5,6 +5,7 @@ import { prisma } from "@/lib/prisma";
 import { getServiceById } from "@/lib/services";
 import { addMinutesToTime, rangesOverlap, isAtLeast24HoursAway } from "@/lib/availability";
 import { sendBookingConfirmationEmail, sendOwnerBookingNotificationEmail } from "@/lib/email";
+import { syncCalendars } from "@/lib/calendar-sync";
 
 const DATE_REGEX = /^\d{4}-\d{2}-\d{2}$/;
 const TIME_REGEX = /^\d{2}:\d{2}$/;
@@ -78,6 +79,14 @@ export async function createBooking(input: BookingInput): Promise<BookingResult>
 
   const endTime = addMinutesToTime(input.startTime, service.durationMinutes);
 
+  // Tjek din kalender en ekstra gang lige før bookingen gemmes, så en plan du
+  // lige har lagt ind også bliver fanget. Fejler det, booker vi som normalt.
+  try {
+    await syncCalendars();
+  } catch (error) {
+    console.error("Kalender-synk før booking fejlede:", error);
+  }
+
   try {
     const booking = await prisma.$transaction(
       async (tx) => {
@@ -88,6 +97,22 @@ export async function createBooking(input: BookingInput): Promise<BookingResult>
           rangesOverlap(input.startTime, endTime, existing.startTime, existing.endTime)
         );
         if (hasConflict) {
+          throw new BookingConflictError(
+            "Den valgte tid er desværre ikke længere ledig. Vælg venligst en anden tid."
+          );
+        }
+
+        const calendarBlocks = await tx.calendarBlock.findMany({
+          where: {
+            date: input.date,
+            status: "aktiv",
+            OR: [{ kind: "luk" }, { closedByOwner: true }],
+          },
+        });
+        const hitsCalendarPlan = calendarBlocks.some((block) =>
+          rangesOverlap(input.startTime, endTime, block.startTime, block.endTime)
+        );
+        if (hitsCalendarPlan) {
           throw new BookingConflictError(
             "Den valgte tid er desværre ikke længere ledig. Vælg venligst en anden tid."
           );

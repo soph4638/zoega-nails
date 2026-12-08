@@ -70,3 +70,25 @@ model TimeRequest {
 
   @@index([status, date])
 }
+
+// En plan fra din Apple-kalender ("Sophie arbejde" eller "Familie"), som
+// rammer en dag. Hentes automatisk af lib/calendar-sync.ts hvert 15. minut.
+// - kind "luk":    lukker tiden automatisk (Sophie arbejde + "S:"-planer)
+// - kind "spoerg": du får en mail og bestemmer selv (fx "Juleaften")
+model CalendarBlock {
+  id            String    @id @default(cuid())
+  eventKey      String    @unique // Fingeraftryk af planen, så vi kan genkende den
+  calendar      String // "Sophie arbejde" eller "Familie"
+  title         String // Planens titel, fx "S: Biograf"
+  kind          String // "luk" eller "spoerg"
+  status        String    @default("aktiv") // "aktiv" eller "fjernet" (slettet i kalenderen)
+  closedByOwner Boolean   @default(false) // Du har trykket "Luk tiden" i mailen
+  date          String // "YYYY-MM-DD"
+  startTime     String // fx "18:00"
+  endTime       String // fx "21:00" ("24:00" = resten af dagen)
+  notifiedAt    DateTime? // Hvornår du fik mail om planen (så den kun sendes én gang)
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+
+  @@index([date, status])
+}
